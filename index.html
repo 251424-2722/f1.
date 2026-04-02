@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>F1 반응속도 테스트 (Lights Out)</title>
+    <style>
+        /* 1. 디자인 및 시각 요소 */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a1a; /* 어두운 아스팔트 느낌 */
+            color: #ffffff;
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            user-select: none; /* 텍스트 선택 방지 */
+        }
+
+        /* 클릭(터치) 입력을 받을 전체화면 투명 영역 */
+        #click-area {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            cursor: pointer;
+        }
+
+        /* UI 요소들은 클릭 영역보다 위에 배치 */
+        .game-ui {
+            position: relative;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none; /* 텍스트 등은 클릭 이벤트를 방해하지 않음 */
+        }
+
+        h1 {
+            color: #e0e0e0;
+            margin-bottom: 10px;
+        }
+
+        #status-msg {
+            font-size: 2rem;
+            font-weight: bold;
+            height: 40px;
+            margin-bottom: 30px;
+            color: #ffeb3b;
+        }
+
+        /* 신호등 컨테이너 */
+        .lights-container {
+            display: flex;
+            gap: 15px;
+            background-color: #000000;
+            padding: 20px 30px;
+            border-radius: 15px;
+            border: 3px solid #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            margin-bottom: 40px;
+        }
+
+        /* 개별 신호등 */
+        .light {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            background-color: #333333; /* 기본 회색 불 */
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.8);
+            transition: background-color 0.1s;
+        }
+
+        /* 빨간 불 켜짐 상태 */
+        .light.red {
+            background-color: #ff0000;
+            box-shadow: 0 0 20px #ff0000, inset 0 0 10px rgba(255,255,255,0.3);
+        }
+
+        /* 시작 버튼 */
+        #start-btn {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            pointer-events: auto; /* 버튼은 클릭 가능해야 함 */
+            transition: background-color 0.2s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        #start-btn:hover { background-color: #45a049; }
+        #start-btn:disabled {
+            background-color: #555;
+            color: #888;
+            cursor: not-allowed;
+        }
+
+        /* 최근 기록 영역 */
+        .records-container {
+            margin-top: 40px;
+            background-color: rgba(255, 255, 255, 0.05);
+            padding: 20px;
+            border-radius: 10px;
+            width: 300px;
+            pointer-events: auto;
+        }
+
+        .records-container h2 {
+            margin-top: 0;
+            font-size: 1.2rem;
+            text-align: center;
+            border-bottom: 1px solid #444;
+            padding-bottom: 10px;
+        }
+
+        #records-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        #records-list li {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px dotted #444;
+            font-family: monospace;
+            font-size: 1.1rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="click-area"></div>
+
+    <div class="game-ui">
+        <h1>Lights Out!</h1>
+        <div id="status-msg">준비</div>
+
+        <div class="lights-container">
+            <div class="light" id="light-1"></div>
+            <div class="light" id="light-2"></div>
+            <div class="light" id="light-3"></div>
+            <div class="light" id="light-4"></div>
+            <div class="light" id="light-5"></div>
+        </div>
+
+        <button id="start-btn">시작</button>
+
+        <div class="records-container">
+            <h2>최근 기록 (Top 5)</h2>
+            <ul id="records-list">
+                <li style="color: #888; text-align:center; display:block;">기록이 없습니다.</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // DOM 요소 가져오기
+        const statusMsg = document.getElementById('status-msg');
+        const startBtn = document.getElementById('start-btn');
+        const clickArea = document.getElementById('click-area');
+        const lights = [
+            document.getElementById('light-1'),
+            document.getElementById('light-2'),
+            document.getElementById('light-3'),
+            document.getElementById('light-4'),
+            document.getElementById('light-5')
+        ];
+        const recordsList = document.getElementById('records-list');
+
+        // 게임 상태 변수
+        let gameState = 'idle'; // 'idle', 'sequence'(불켜지는중), 'ready'(불꺼지고 대기), 'finished'
+        let startTime = 0;
+        let timeoutIds = []; // 부정 출발 시 취소할 타이머들
+        let records = []; // 기록 저장 배열 (최대 5개)
+
+        // 2. 게임 로직 - 시작 단계
+        startBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); // 버튼 클릭이 화면 클릭(부정출발)으로 인식되지 않도록 방지
+            startGame();
+        });
+
+        // 2. 게임 로직 - 입력 단계 (화면 클릭)
+        clickArea.addEventListener('mousedown', handleInteraction);
+        clickArea.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // 모바일 터치 시 mousedown 중복 발생 방지
+            handleInteraction();
+        });
+
+        function startGame() {
+            gameState = 'sequence';
+            startBtn.disabled = true;
+            statusMsg.style.color = '#ff9800';
+            statusMsg.innerText = '기다리세요...';
+
+            // 모든 불 끄기 및 기존 타이머 초기화
+            clearAllTimeouts();
+            turnOffAllLights();
+
+            // 1초 간격으로 빨간 불 5개 켜기
+            for (let i = 0; i < 5; i++) {
+                const id = setTimeout(() => {
+                    lights[i].classList.add('red');
+                }, (i + 1) * 1000);
+                timeoutIds.push(id);
+            }
+
+            // 5개의 불이 다 켜진 후 (5초 뒤)
+            const lightsOutTimer = setTimeout(() => {
+                // 2초(2000ms) ~ 5초(5000ms) 사이의 랜덤한 시간 생성
+                const randomDelay = Math.floor(Math.random() * 3000) + 2000;
+                
+                const finalOffTimer = setTimeout(() => {
+                    // 불이 모두 꺼지는 순간!
+                    turnOffAllLights();
+                    startTime = performance.now(); // 현재 시간을 밀리초 단위로 정밀하게 기록
+                    gameState = 'ready';
+                    statusMsg.style.color = '#00e676';
+                    statusMsg.innerText = '지금 클릭!';
+                }, randomDelay);
+                
+                timeoutIds.push(finalOffTimer);
+            }, 5000);
+            
+            timeoutIds.push(lightsOutTimer);
+        }
+
+        function handleInteraction() {
+            // 3. 예외 처리: 부정 출발 (불이 다 꺼지기 전에 클릭)
+            if (gameState === 'sequence') {
+                gameState = 'finished';
+                clearAllTimeouts();
+                turnOffAllLights();
+                statusMsg.style.color = '#f44336';
+                statusMsg.innerText = '부정 출발 (Jump Start)!';
+                startBtn.disabled = false;
+                startBtn.innerText = '다시 시도';
+                return;
+            }
+
+            // 정상 반응: 불이 꺼진 후 클릭
+            if (gameState === 'ready') {
+                const endTime = performance.now();
+                const reactionTime = (endTime - startTime).toFixed(2); // 소수점 2자리까지
+                
+                gameState = 'finished';
+                statusMsg.style.color = '#2196f3';
+                statusMsg.innerText = `${reactionTime} ms`;
+                startBtn.disabled = false;
+                startBtn.innerText = '다시 시도';
+
+                // 기록 저장 및 업데이트
+                addRecord(reactionTime);
+            }
+        }
+
+        // 유틸리티 함수들
+        function turnOffAllLights() {
+            lights.forEach(light => light.classList.remove('red'));
+        }
+
+        function clearAllTimeouts() {
+            timeoutIds.forEach(id => clearTimeout(id));
+            timeoutIds = [];
+        }
+
+        function addRecord(time) {
+            records.unshift(time); // 배열의 맨 앞에 추가
+            if (records.length > 5) {
+                records.pop(); // 5개 초과 시 마지막 데이터 삭제
+            }
+            updateRecordUI();
+        }
+
+        function updateRecordUI() {
+            recordsList.innerHTML = '';
+            records.forEach((record, index) => {
+                const li = document.createElement('li');
+                li.innerHTML = `<span>#${index + 1}</span> <span>${record} ms</span>`;
+                recordsList.appendChild(li);
+            });
+        }
+    </script>
+</body>
+</html>
